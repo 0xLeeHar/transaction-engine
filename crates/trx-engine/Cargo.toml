@@ -7,3 +7,5 @@ edition.workspace = true
 serde = { workspace = true }
 thiserror = "2.0.27"
 rust_decimal = { workspace = true }
+sha2 = "0.11.3"
+postcard = { version = "1", default-features = false, features = ["alloc"] }

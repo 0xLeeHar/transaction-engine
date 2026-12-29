@@ -1,11 +1,12 @@
 use crate::error::EngineError;
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Serialize, Serializer};
+use std::cmp::Ordering;
 use std::fmt;
 use std::fmt::{Display, Formatter};
-use std::str::FromStr;
+use std::ops::{AddAssign, SubAssign};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Currency {
     // NOTE: This is not best practice to presume the currency
     #[default]
@@ -24,9 +25,74 @@ impl Currency {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(try_from = "String")]
-pub struct Money(pub i64, pub Currency);
+impl Display for Currency {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Currency::Gbp => f.write_str("GBP"),
+            Currency::Usd => f.write_str("USD"),
+            Currency::Eur => f.write_str("EUR"),
+            Currency::Other(code, _) => f.write_str(code),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Money(i64, Currency);
+
+/// Amounts in different currencies can't be compared: `partial_cmp` returns `None`,
+/// so `<`, `>`, `<=` and `>=` between them are all `false`.
+impl PartialOrd for Money {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        if self.1 != other.1 {
+            return None;
+        }
+        Some(self.0.cmp(&other.0))
+    }
+}
+
+impl Money {
+    pub fn new(amount: i64, currency: Currency) -> Self {
+        Money(amount, currency)
+    }
+
+    pub fn amount_minor_units(&self) -> i64 {
+        self.0
+    }
+
+    pub fn currency(&self) -> Currency {
+        self.1.clone()
+    }
+
+    pub fn currency_code(&self) -> String {
+        self.1.to_string()
+    }
+
+    /// Converts a decimal amount into minor units of `currency`.
+    /// Fails if it has more decimal places than the currency allows, or doesn't fit in an i64.
+    pub fn from_decimal(amount: Decimal, currency: Currency) -> Result<Self, EngineError> {
+        // Drop trailing zeros so e.g. 1.23450 is accepted for a 4dp currency.
+        let mut scaled = amount.normalize();
+        if scaled.scale() > currency.decimals() {
+            return Err(EngineError::PrecisionError(
+                format!("{currency:?}"),
+                scaled.scale(),
+            ));
+        }
+
+        // Scale to the currency's precision; the mantissa is then the minor-unit amount.
+        scaled.rescale(currency.decimals());
+
+        i64::try_from(scaled.mantissa())
+            .map(|m| Money(m, currency))
+            .map_err(|_| EngineError::Other(format!("amount too large: {amount}")))
+    }
+}
+
+impl Default for Money {
+    fn default() -> Self {
+        Money(0, Currency::default())
+    }
+}
 
 impl Serialize for Money {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -37,44 +103,36 @@ impl Serialize for Money {
     }
 }
 
-impl FromStr for Money {
-    type Err = EngineError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // This is bad practice, we should use the correct currency code here
-        let currency = Currency::default();
-
-        let mut amount = Decimal::from_str_exact(s.trim())
-            .map_err(|e| EngineError::Other(format!("invalid amount {s:?}: {e}")))?
-            .normalize();
-
-        if amount.scale() > currency.decimals() {
-            return Err(EngineError::PrecisionError(
-                format!("{currency:?}"),
-                amount.scale(),
-            ));
-        }
-
-        // Scale to the currency's precision; the mantissa is then the minor-unit amount.
-        amount.rescale(currency.decimals());
-
-        i64::try_from(amount.mantissa())
-            .map(|m| Money(m, currency))
-            .map_err(|_| EngineError::Other(format!("amount too large: {s}")))
-    }
-}
-
-impl TryFrom<String> for Money {
-    type Error = EngineError;
-
-    fn try_from(s: String) -> Result<Self, Self::Error> {
-        s.parse()
-    }
-}
-
 impl Display for Money {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}", Decimal::new(self.0, self.1.decimals()))
+    }
+}
+
+/// `+=` can't return an error, so mixing currencies or overflowing an i64 panics
+/// rather than silently producing a wrong balance.
+impl AddAssign for Money {
+    fn add_assign(&mut self, other: Money) {
+        assert_eq!(self.1, other.1, "cannot add {:?} to {:?}", other.1, self.1);
+        self.0 = self
+            .0
+            .checked_add(other.0)
+            .unwrap_or_else(|| panic!("money overflow adding {other} to {self}"));
+    }
+}
+
+/// Same as `+=`: mixing currencies or overflowing an i64 panics.
+impl SubAssign for Money {
+    fn sub_assign(&mut self, other: Money) {
+        assert_eq!(
+            self.1, other.1,
+            "cannot subtract {:?} from {:?}",
+            other.1, self.1
+        );
+        self.0 = self
+            .0
+            .checked_sub(other.0)
+            .unwrap_or_else(|| panic!("money overflow subtracting {other} from {self}"));
     }
 }
 
@@ -82,8 +140,12 @@ impl Display for Money {
 mod tests {
     use super::*;
 
+    fn money(s: &str) -> Result<Money, EngineError> {
+        Money::from_decimal(Decimal::from_str_exact(s.trim()).unwrap(), Currency::Gbp)
+    }
+
     fn minor(s: &str) -> Result<i64, String> {
-        s.parse::<Money>().map(|m| m.0).map_err(|e| e.to_string())
+        money(s).map(|m| m.0).map_err(|e| e.to_string())
     }
 
     #[test]
@@ -103,7 +165,7 @@ mod tests {
     #[test]
     fn too_many_decimal_places_is_an_error() {
         assert!(matches!(
-            "1.23456".parse::<Money>(),
+            money("1.23456"),
             Err(EngineError::PrecisionError(ref c, 5)) if c == "Gbp"
         ));
     }
@@ -116,6 +178,6 @@ mod tests {
 
     #[test]
     fn display_round_trips() {
-        assert_eq!("1.5".parse::<Money>().unwrap().to_string(), "1.5000");
+        assert_eq!(money("1.5").unwrap().to_string(), "1.5000");
     }
 }

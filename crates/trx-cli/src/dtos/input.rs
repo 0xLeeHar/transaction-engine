@@ -1,9 +1,14 @@
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
+use rust_decimal::Decimal;
+use rust_decimal::prelude::Zero;
 use serde::Deserialize;
 use std::fmt;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
-use trx_engine::domain::{ClientId, Money, TransactionId};
+use trx_engine::domain::{
+    Chargeback, ClientId, Currency, Deposit, Dispute, Money, Resolve, TransactionEvent,
+    TransactionId, Withdrawal,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
@@ -66,7 +71,57 @@ pub struct AccountTransaction {
     pub event: TransactionType,
     pub client: ClientId,
     pub transaction_id: TransactionId,
-    pub amount: Option<Money>,
+    pub amount: Option<Decimal>,
+}
+
+impl TryFrom<AccountTransaction> for TransactionEvent {
+    type Error = anyhow::Error;
+
+    /// Deposits and withdrawals must have an amount; disputes, resolves and
+    /// chargebacks refer to an earlier transaction, so any amount is ignored.
+    fn try_from(value: AccountTransaction) -> Result<Self, Self::Error> {
+        // There is no Currency in the input data, hard code this to the default for now.
+        // NOTE: I wouldn't do this in a production app.
+        let currency = Currency::default();
+        let AccountTransaction {
+            event,
+            client,
+            transaction_id,
+            amount,
+        } = value;
+
+        let money = || -> anyhow::Result<Money> {
+            let amount = amount.unwrap_or(Decimal::zero());
+
+            Money::from_decimal(amount, currency.clone())
+                .with_context(|| format!("invalid amount for {event} {transaction_id}"))
+        };
+
+        Ok(match event {
+            TransactionType::Deposit => TransactionEvent::Deposit(Deposit {
+                client,
+                transaction_id,
+                amount: money()?,
+            }),
+            TransactionType::Withdrawal => TransactionEvent::Withdrawal(Withdrawal {
+                client,
+                transaction_id,
+                amount: money()?,
+            }),
+            TransactionType::Dispute => TransactionEvent::Dispute(Dispute {
+                client,
+                transaction_id,
+            }),
+            TransactionType::Resolve => TransactionEvent::Resolve(Resolve {
+                client,
+                transaction_id,
+            }),
+            TransactionType::Chargeback => TransactionEvent::Chargeback(Chargeback {
+                client,
+                transaction_id,
+            }),
+        })
+    }
 }
 
 #[cfg(test)]

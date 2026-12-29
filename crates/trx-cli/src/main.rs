@@ -1,10 +1,14 @@
-use crate::dtos::AccountExport;
 use clap::Parser;
-use std::io;
+use rust_decimal::Decimal;
 use std::path::PathBuf;
-use trx_engine::domain::{ClientId, Currency, Money};
+use trx_engine::Ledger;
+use trx_engine::domain::{ClientId, TransactionEvent, TransactionId};
 
-pub mod dtos;
+use crate::dtos::{AccountExport, AccountTransaction, TransactionType};
+use crate::files::print_accounts;
+
+mod dtos;
+mod files;
 
 #[derive(Parser)]
 struct Args {
@@ -20,28 +24,38 @@ fn main() {
 }
 
 fn run(args: Args) -> anyhow::Result<()> {
-    let r1 = AccountExport {
-        client: ClientId(5),
-        available: Money(2, Currency::Gbp),
-        held: Money(2, Currency::Gbp),
-        total: Money(2, Currency::Gbp),
-        locked: false,
+    let ledger = Ledger::new();
+
+    let trx = AccountTransaction {
+        event: TransactionType::Deposit,
+        client: ClientId(3),
+        transaction_id: TransactionId(3),
+        amount: Some(Decimal::new(3, 0)),
     };
 
-    let r2 = AccountExport {
-        client: ClientId(928),
-        available: Money(33, Currency::Gbp),
-        held: Money(84, Currency::Gbp),
-        total: Money(39, Currency::Gbp),
-        locked: true,
-    };
+    let s: TransactionEvent = trx
+        .try_into()
+        .expect("failed to convert to TransactionEvent");
+    let _ = ledger.post(s);
+    //
+    // let r1 = AccountExport {
+    //     client: ClientId(5),
+    //     available: Money(2, Currency::Gbp),
+    //     held: Money(2, Currency::Gbp),
+    //     total: Money(2, Currency::Gbp),
+    //     locked: false,
+    // };
+    //
+    // let r2 = AccountExport {
+    //     client: ClientId(928),
+    //     available: Money(33, Currency::Gbp),
+    //     held: Money(84, Currency::Gbp),
+    //     total: Money(39, Currency::Gbp),
+    //     locked: true,
+    // };
 
-    let accounts = vec![r1, r2];
+    // let accounts = vec![r1, r2];
+    // print_accounts(accounts)
 
-    let mut writer = csv::Writer::from_writer(io::stdout().lock());
-    for acc in &accounts {
-        writer.serialize(acc)?;
-    }
-    writer.flush()?;
     Ok(())
 }

@@ -18,7 +18,7 @@ impl From<ClientId> for u16 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize)]
-pub struct TransactionId(u32);
+pub struct TransactionId(pub u32);
 
 impl Display for TransactionId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
