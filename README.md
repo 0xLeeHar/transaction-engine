@@ -16,24 +16,6 @@ trx-cli input.csv > output.csv
 
 Optionally, you can set the number of threads to use with `--threads n`. This defaults to 1.
 
-### Input
-
-```csv
-type, client, tx, amount
-deposit, 1, 1, 10.0
-withdrawal, 1, 2, 2.5
-dispute, 1, 1,
-```
-
-The type is one of `deposit`, `withdrawal`, `dispute`, `resolve` or `chargeback`. Amounts can have up to four decimal places. The last three types refer to an earlier transaction, so they don't need an amount.
-
-### Output
-
-```csv
-client,available,held,total,locked
-1,-2.5000,10.0000,7.5000,false
-```
-
 ## Design
 
 ### Ledger
