@@ -4,11 +4,16 @@ use std::path::Path;
 use std::process::Command;
 
 fn check(name: &str) {
+    check_with_args(name, &[]);
+}
+
+fn check_with_args(name: &str, args: &[&str]) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-files");
     let expected = std::fs::read_to_string(dir.join("expected").join(name)).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_trx-cli"))
         .arg(dir.join(name))
+        .args(args)
         .output()
         .unwrap();
 
@@ -44,4 +49,11 @@ fn invalid() {
 #[test]
 fn large() {
     check("large.csv");
+}
+
+#[test]
+fn thread_count_does_not_change_the_result() {
+    for threads in ["1", "2", "16"] {
+        check_with_args("large.csv", &["--threads", threads]);
+    }
 }
