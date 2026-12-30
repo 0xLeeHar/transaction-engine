@@ -20,7 +20,7 @@ struct Args {
     input: PathBuf,
 
     /// Number of threads used to post transactions
-    #[arg(short, long, default_value = "5")]
+    #[arg(short, long, default_value = "1")]
     threads: NonZeroUsize,
 }
 
