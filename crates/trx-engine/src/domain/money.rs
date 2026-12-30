@@ -59,6 +59,10 @@ impl Money {
         self.0
     }
 
+    pub fn is_negative(&self) -> bool {
+        self.0 < 0
+    }
+
     pub fn currency(&self) -> Currency {
         self.1.clone()
     }
@@ -94,12 +98,13 @@ impl Default for Money {
     }
 }
 
+/// Serializes as a decimal string, e.g. `1.5000`, rather than in minor units.
 impl Serialize for Money {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serializer.serialize_i64(self.0)
+        serializer.collect_str(self)
     }
 }
 

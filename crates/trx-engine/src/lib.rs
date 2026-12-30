@@ -4,3 +4,4 @@ mod ledger;
 mod time;
 
 pub use ledger::Ledger;
+pub use ledger::reports::AccountBalance;

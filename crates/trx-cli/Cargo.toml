@@ -9,7 +9,7 @@ trx-engine = { path = "../trx-engine"}
 
 # Workspace
 serde = { workspace = true }
-rust_decimal = { workspace = true }
+rust_decimal = { workspace = true, features = ["serde-with-str"] }
 
 # Other
 csv = "1.4.0"

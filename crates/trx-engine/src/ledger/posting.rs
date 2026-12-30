@@ -9,6 +9,7 @@ pub(crate) struct Posting {
 
 pub(crate) struct Move {
     pub(crate) account: AccountAddress,
+    #[allow(dead_code)]
     pub(crate) side: Side,
     pub(crate) amount: Money,
 }

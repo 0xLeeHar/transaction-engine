@@ -67,10 +67,15 @@ impl Display for TransactionType {
 }
 
 // NOTE: We're using types from the engine here, which crosses a domain boundary, should be fine
+#[derive(Debug, Deserialize)]
 pub struct AccountTransaction {
+    #[serde(rename = "type")]
     pub event: TransactionType,
     pub client: ClientId,
+    #[serde(rename = "tx")]
     pub transaction_id: TransactionId,
+    // Parsed from the text directly; the default goes through f64 and can lose precision
+    #[serde(default, with = "rust_decimal::serde::str_option")]
     pub amount: Option<Decimal>,
 }
 
