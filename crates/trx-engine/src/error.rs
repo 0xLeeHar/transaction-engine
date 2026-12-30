@@ -19,4 +19,10 @@ pub enum EngineError {
     TransactionNotFound(TransactionId),
     #[error("Account {0} is locked")]
     AccountLocked(ClientId),
+    #[error("Transaction {0} has a negative amount")]
+    NegativeAmount(TransactionId),
+    #[error("Transaction {0} is already disputed or charged back")]
+    AlreadyDisputed(TransactionId),
+    #[error("Transaction {0} is not under dispute")]
+    NotDisputed(TransactionId),
 }

@@ -1,4 +1,3 @@
-use crate::ledger::LedgerState;
 use crate::ledger::hash::{LogHash, first_hash, next_hash};
 use crate::time::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -22,6 +21,10 @@ impl LogEnvelope {
             entry,
             chain_hash: new_hash,
         }
+    }
+
+    pub fn hash(&self) -> LogHash {
+        self.chain_hash
     }
 }
 
@@ -62,6 +65,10 @@ pub(super) enum LogEntry {
     AccountLocked {
         client_id: u16,
     },
+    /// Written to the ledger log; its hash seeds the client's own log
+    ClientCreated {
+        client_id: u16,
+    },
 }
 
 impl LogEntry {
@@ -72,15 +79,5 @@ impl LogEntry {
     #[allow(dead_code)]
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, postcard::Error> {
         postcard::from_bytes(bytes)
-    }
-}
-
-impl LedgerState {
-    pub(super) fn append_log(&mut self, entry: LogEntry) {
-        let last_hash = self.log.last().map(|log| log.chain_hash);
-
-        let env = LogEnvelope::new(entry, last_hash);
-
-        self.log.push(env);
     }
 }

@@ -1,28 +1,42 @@
-use crate::domain::{AccountAddress, ClientId, Money, TransactionId};
-use crate::ledger::log::{LogEntry, LogEnvelope};
+use crate::domain::{AccountAddress, AccountType, ClientId, Money, TransactionId};
+use crate::error::EngineError;
+use crate::ledger::audit_log::AuditLog;
+use crate::ledger::log_envelope::LogEntry;
 use crate::ledger::posting::Posting;
 use crate::time::current_timestamp;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock};
 
 mod accounts;
+mod audit_log;
 mod hash;
-mod log;
+mod log_envelope;
 mod posting;
 pub mod reports;
 pub mod transactions;
 
 pub struct Ledger {
-    state: Mutex<LedgerState>,
+    accounts: RwLock<HashMap<ClientId, Arc<Mutex<AccountState>>>>,
+    /// Records new clients. Each entry's hash seeds that client's own log.
+    ledger_log: Mutex<AuditLog>,
 }
 
-struct LedgerState {
+struct AccountState {
     /// Materialized view of the accounts and their current balances.
-    balances: HashMap<AccountAddress, AccountBalance>,
+    balances: HashMap<AccountType, AccountBalance>,
     /// The history of the transactions
     postings: Vec<Posting>,
+    /// Transactions that are under dispute or charged back. Resolving removes the entry.
+    disputes: HashMap<TransactionId, DisputeStatus>,
     /// A chain hashed audit log of events
-    log: Vec<LogEnvelope>,
+    log: AuditLog,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DisputeStatus {
+    Open,
+    /// Final: the transaction can't be disputed again
+    ChargedBack,
 }
 
 struct AccountBalance {
@@ -41,36 +55,51 @@ impl Default for AccountBalance {
 
 impl Ledger {
     pub fn new() -> Self {
-        let log: Vec<LogEnvelope> = vec![LogEnvelope::new(
-            LogEntry::LedgerCreated {
-                timestamp: current_timestamp(),
-            },
-            None,
-        )];
+        let mut log = AuditLog::default();
 
-        let state = LedgerState {
-            balances: HashMap::new(),
-            postings: Vec::new(),
-            log,
-        };
+        log.append_log(LogEntry::LedgerCreated {
+            timestamp: current_timestamp(),
+        });
 
         Ledger {
-            state: Mutex::new(state),
+            accounts: RwLock::new(HashMap::new()),
+            ledger_log: Mutex::new(log),
         }
     }
 }
 
-impl LedgerState {
+impl AccountState {
+    fn ensure_under_dispute(&self, transaction_id: TransactionId) -> Result<(), EngineError> {
+        match self.disputes.get(&transaction_id) {
+            Some(DisputeStatus::Open) => Ok(()),
+            _ => Err(EngineError::NotDisputed(transaction_id)),
+        }
+    }
+
     pub fn get_transaction(
         &self,
-        client_id: ClientId,
         transaction_id: TransactionId,
         is_dispute: bool,
     ) -> Option<&Posting> {
-        self.postings.iter().find(|x| {
-            x.client_id == client_id
-                && x.transaction_id == transaction_id
-                && x.is_dispute == is_dispute
-        })
+        self.postings
+            .iter()
+            .find(|x| x.transaction_id == transaction_id && x.is_dispute == is_dispute)
+    }
+
+    pub fn get_transaction_account_amount(
+        &self,
+        transaction_id: TransactionId,
+        address: AccountAddress,
+        is_dispute: bool,
+    ) -> Result<Money, EngineError> {
+        let amount = self
+            .get_transaction(transaction_id, is_dispute)
+            .ok_or(EngineError::TransactionNotFound(transaction_id))?
+            .get_move_for_account(address)
+            .ok_or(EngineError::TransactionNotFound(transaction_id))?
+            .amount
+            .clone();
+
+        Ok(amount)
     }
 }

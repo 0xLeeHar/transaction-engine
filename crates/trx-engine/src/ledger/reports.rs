@@ -1,8 +1,10 @@
 use crate::Ledger;
 use crate::domain::AccountType::{Hold, Main};
-use crate::domain::{AccountAddress, ClientId, Money};
+use crate::domain::{ClientId, Money};
 use crate::error::EngineError;
+use crate::ledger::AccountState;
 use serde::Serialize;
+use std::sync::{Arc, Mutex};
 
 #[derive(Serialize)]
 pub struct AccountBalance {
@@ -21,37 +23,46 @@ pub struct AccountBalance {
 impl Ledger {
     /// Returns one row per client, combining their main and hold accounts, ordered by client id.
     pub fn get_account_balances(&self) -> Result<Vec<AccountBalance>, EngineError> {
-        let state = self
-            .state
-            .lock()
-            .map_err(|_| EngineError::LockPoisoned("Ledger State".to_string()))?;
-
-        let mut result: Vec<AccountBalance> = state
-            .balances
+        // Copy the handles so the map isn't locked while waiting on each client
+        let accounts: Vec<(ClientId, Arc<Mutex<AccountState>>)> = self
+            .accounts
+            .read()
+            .map_err(|_| EngineError::LockPoisoned("Accounts".to_string()))?
             .iter()
-            .filter(|(address, _)| address.1 == Main)
-            .map(|(&AccountAddress(client_id, _), main)| {
-                // The hold account only exists once a client has had a dispute
-                let hold_balance = state
-                    .balances
-                    .get(&AccountAddress(client_id, Hold))
-                    .map(|hold| hold.balance.clone())
-                    .unwrap_or_else(|| Money::new(0, main.balance.currency()));
-
-                let mut total_balance = main.balance.clone();
-                total_balance += hold_balance.clone();
-
-                AccountBalance {
-                    client_id,
-                    available_balance: main.balance.clone(),
-                    hold_balance,
-                    total_balance,
-                    is_locked: main.is_locked,
-                }
-            })
+            .map(|(client_id, account)| (*client_id, account.clone()))
             .collect();
 
-        // HashMap order is random, so sort to keep the output stable
+        let mut result = Vec::with_capacity(accounts.len());
+
+        for (client_id, account) in accounts {
+            let state = account
+                .lock()
+                .map_err(|_| EngineError::LockPoisoned("Account State".to_string()))?;
+
+            // Another thread may have added the client but not opened its main account yet
+            let Some(main) = state.balances.get(&Main) else {
+                continue;
+            };
+
+            // The hold account only exists once a client has had a dispute
+            let hold_balance = state
+                .balances
+                .get(&Hold)
+                .map(|hold| hold.balance.clone())
+                .unwrap_or_else(|| Money::new(0, main.balance.currency()));
+
+            let mut total_balance = main.balance.clone();
+            total_balance += hold_balance.clone();
+
+            result.push(AccountBalance {
+                client_id,
+                available_balance: main.balance.clone(),
+                hold_balance,
+                total_balance,
+                is_locked: main.is_locked,
+            });
+        }
+
         result.sort_by_key(|account| account.client_id);
 
         Ok(result)
@@ -61,7 +72,9 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Currency, Deposit, Dispute, TransactionEvent, TransactionId};
+    use crate::domain::{
+        AccountAddress, Currency, Deposit, Dispute, TransactionEvent, TransactionId,
+    };
 
     fn gbp(amount: i64) -> Money {
         Money::new(amount, Currency::Gbp)
@@ -126,14 +139,12 @@ mod tests {
         let ledger = Ledger::new();
         deposit(&ledger, 1, 1, 100);
         deposit(&ledger, 2, 2, 100);
-        {
-            let mut state = ledger.state.lock().unwrap();
-            state
-                .get_or_create_account(AccountAddress(ClientId(1), Main))
-                .is_locked = true;
-            state
-                .get_or_create_account(AccountAddress(ClientId(2), Hold))
-                .is_locked = true;
+        for (client, account_type) in [(1, Main), (2, Hold)] {
+            let account = ledger
+                .get_or_create_account(AccountAddress(ClientId(client), account_type))
+                .unwrap();
+            let mut state = account.lock().unwrap();
+            state.balances.get_mut(&account_type).unwrap().is_locked = true;
         }
 
         let balances = ledger.get_account_balances().unwrap();

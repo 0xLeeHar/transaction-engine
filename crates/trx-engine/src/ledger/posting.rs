@@ -1,7 +1,6 @@
-use crate::domain::{AccountAddress, ClientId, Money, TransactionId};
+use crate::domain::{AccountAddress, Money, TransactionId};
 
 pub(crate) struct Posting {
-    pub client_id: ClientId,
     pub transaction_id: TransactionId,
     pub is_dispute: bool,
     moves: Vec<Move>,
@@ -21,7 +20,6 @@ pub enum Side {
 
 impl Posting {
     pub fn new(
-        client_id: ClientId,
         transaction_id: TransactionId,
         from_acc: AccountAddress,
         to_acc: AccountAddress,
@@ -29,7 +27,6 @@ impl Posting {
         is_dispute: bool,
     ) -> Self {
         Posting {
-            client_id,
             transaction_id,
             is_dispute,
             moves: vec![

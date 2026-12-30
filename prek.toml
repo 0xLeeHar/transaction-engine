@@ -25,5 +25,5 @@ repo = "https://github.com/AndrejOrsula/pre-commit-cargo"
 rev = "0.5.0"
 hooks = [
     { id = "cargo-fmt" },
-    { id = "cargo-check", args = ["-p", "florin-core", "--all-targets"], stages = ["manual"] },
+    { id = "cargo-check", stages = ["manual"] },
 ]
